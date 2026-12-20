@@ -889,11 +889,17 @@ one go afterwards:
 ## Learned spellings {#learning}
 
 If you keep correcting the same misheard word in the editor — a name, a place,
-a technical term — Verba remembers it and passes the corrected spelling to the
-**next transcription as a hint**. The name is then heard correctly straight
-away instead of being repaired afterwards. The AI processing and the
-translation are given the same list, so a spelling stays the same across
-several recordings.
+a technical term — Verba remembers it and gives the corrected spelling to the
+**AI cleanup and the translation**, so it stays the same across several
+recordings. The transcription itself is not given the list: a name can still be
+wrong in the raw transcript, and without a language model what was learned has
+no effect.
+
+**The transcript always comes first.** Spellings and rules share a small, fixed
+amount of room in the request to the language model; what does not fit is left
+out, keeping the best attested spellings. If the model still runs out of room,
+Verba leaves out everything learned before it splits the text into smaller
+pieces.
 
 **Mostly the processed text is learned from** — the *cleanup* and the
 *translations*. In the transcript you retype what you think you heard; in the
@@ -908,8 +914,8 @@ written *from* those segments and already carries a spelling corrected there.
 **What is learned and what is not.** Only the replacement of *one* word by
 *one* other, and only where the corrected word still looks like the original:
 "Jahwe" → "Yahweh" or "Bergstrasse" → "Bergstraße" is a mishearing and is
-remembered. "says" → "speaks" is a different wording and is not — as a hint to
-the recognition it would be nonsense. Rewriting a whole paragraph teaches
+remembered. "says" → "speaks" is a different wording and is not — as a
+spelling it would be nonsense. Rewriting a whole paragraph teaches
 nothing at all: a block of words is not a spelling. A correction in a
 translation counts for that translation's target language, not for the
 recording's.
@@ -988,8 +994,8 @@ The transcripts themselves stay untouched — everything can be learned from
 them again. You should not normally need it; the counter-evidence above
 handles the ordinary case.
 
-Finer knobs — how much a corrected word must resemble the original, how many
-names go to the transcription, how long the rule block may get — are
+Finer knobs — how much a corrected word must resemble the original, how much
+room rules and spellings get together — are
 deliberately not in the form. They are estimated rather than measured, and can
 be changed in `settings.json` under `learning`.
 
@@ -1083,9 +1089,7 @@ server for its models.
 - Long recordings are split at pauses into pieces of at most ten minutes and
   sent one after another; every piece stays below the usual upload limits
   (25 MB), and no word is cut in half.
-- Recording language and learned spellings are sent along — the spellings
-  shortened to the best attested ones, because endpoints only take short
-  hints (about 300 characters). If the server
+- The recording language is sent along. If the server
   returns word timings, speaker recognition uses them; otherwise it estimates
   its cuts.
 - If a server does not know an extra field and refuses it, Verba leaves out
@@ -1269,6 +1273,11 @@ or with **PDF export (all)** in step 3 of the action card for the whole
 transcript. The dialog
 lets you pick the text version: original (cleaned text, else the raw
 transcript) or an existing translation.
+
+When several files go into one PDF, the dialog lists them under **Order in the
+PDF**, at first sorted like the file list. The arrows behind each name move a
+file up or down. The order counts for this one export; the next one starts from
+the file list again.
 
 Translations offer **two ways**, selectable in the dialog right below
 "original":

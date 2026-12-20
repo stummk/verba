@@ -935,10 +935,16 @@ dann in einem Durchgang übernommen:
 
 Korrigiert man im Editor immer wieder dasselbe falsch verstandene Wort — einen
 Namen, einen Ort, einen Fachbegriff —, merkt Verba sich das und gibt die
-korrigierte Schreibweise der **nächsten Transkription als Hinweis mit**. Der
-Name wird dann gleich richtig gehört, statt hinterher repariert zu werden. Die
-KI-Aufbereitung und die Übersetzung bekommen dieselbe Liste, damit eine
-Schreibweise über mehrere Aufnahmen hinweg gleich bleibt.
+korrigierte Schreibweise der **KI-Bereinigung und der Übersetzung** vor. So
+bleibt sie über mehrere Aufnahmen hinweg gleich. Die Transkription selbst
+bekommt die Liste nicht: Im rohen Transkript kann ein Name also weiterhin
+falsch stehen, und ohne Sprachmodell hat das Gelernte keine Wirkung.
+
+**Das Transkript geht immer vor.** Schreibweisen und Regeln teilen sich einen
+kleinen, festen Platz in der Anfrage an das Sprachmodell; was nicht hineinpasst,
+bleibt weg, die am besten belegten Schreibweisen zuerst behalten. Reicht der
+Platz des Modells trotzdem nicht, lässt Verba das Gelernte ganz weg, bevor es
+den Text in kleinere Stücke teilt.
 
 **Gelernt wird vor allem aus dem aufbereiteten Text** — aus der *Bereinigung*
 und den *Übersetzungen*. Im Transkript tippt man nach, was man gehört zu haben
@@ -955,7 +961,7 @@ korrigierte Schreibweise bereits richtig mit.
 *ein* anderes, und nur wenn das korrigierte Wort dem ursprünglichen noch
 ähnlich sieht: „Jahwe" → „Yahweh" oder „Bergstrasse" → „Bergstraße" ist ein
 Verhörer und wird gemerkt. „sagt" → „spricht" ist eine andere Formulierung und
-wird nicht gemerkt — als Hinweis an die Erkennung wäre das Unsinn. Wer einen
+wird nicht gemerkt — als Schreibweise wäre das Unsinn. Wer einen
 Absatz komplett neu schreibt, lehrt damit gar nichts: ein ganzer Block ist
 keine Schreibweise. Eine Korrektur in einer Übersetzung zählt für deren
 Zielsprache, nicht für die der Aufnahme.
@@ -1037,8 +1043,7 @@ gelernt werden. Im Normalfall braucht man das nicht, dafür sorgen die
 Gegenbelege oben.
 
 Feinere Stellschrauben — wie ähnlich ein korrigiertes Wort dem ursprünglichen
-sein muss, wie viele Namen an die Transkription gehen, wie lang der Regelblock
-werden darf — stehen bewusst nicht im Formular. Sie sind geschätzt, nicht
+sein muss, wie viel Platz Regeln und Schreibweisen zusammen bekommen — stehen bewusst nicht im Formular. Sie sind geschätzt, nicht
 gemessen, und lassen sich in `settings.json` unter `learning` ändern.
 
 ## Whisper-Modelle {#whisper}
@@ -1135,9 +1140,7 @@ Transkription → OpenAI-kompatibler Endpunkt**: Basis-URL (z. B.
 - Lange Aufnahmen werden an Sprechpausen in Stücke von höchstens zehn Minuten
   geteilt und nacheinander geschickt; so bleibt jedes Stück unter den üblichen
   Upload-Grenzen (25 MB), und kein Wort wird mitten durchgeschnitten.
-- Aufnahmesprache und gelernte Schreibweisen werden mitgeschickt — die
-  Schreibweisen gekürzt auf die am besten belegten, weil Endpunkte nur kurze
-  Hinweise annehmen (rund 300 Zeichen). Liefert der
+- Die Aufnahmesprache wird mitgeschickt. Liefert der
   Server Wortzeiten, nutzt die Sprechererkennung sie; sonst setzt sie ihre
   Schnitte geschätzt.
 - Kennt ein Server ein Zusatzfeld nicht und lehnt es ab, lässt Verba genau
@@ -1326,6 +1329,11 @@ PDF-Symbol in der Dateizeile oder in Schritt 3 der Aktionskarte mit
 **PDF-Export (alle)** für das ganze
 Transkript. Im Dialog wählst du die Textfassung: Original (bereinigter Text,
 sonst das rohe Transkript) oder eine vorhandene Übersetzung.
+
+Kommen mehrere Dateien in ein PDF, zeigt der Dialog sie unter **Reihenfolge im
+PDF**, anfangs so sortiert wie in der Dateiliste. Mit den Pfeilen hinter jedem
+Namen schiebst du eine Datei nach oben oder unten. Die Reihenfolge gilt für
+diesen einen Export; beim nächsten beginnt die Liste wieder von vorn.
 
 Für Übersetzungen gibt es **zwei Wege**, im Dialog direkt unter „Original"
 wählbar:

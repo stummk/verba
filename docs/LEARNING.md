@@ -145,8 +145,8 @@ never dedupe. There is no foreign key to match — `auth.delete_user` removes a
 departing account's terms explicitly.
 
 `language` is not in the original sketch and had to be added: without it a
-Russian name is handed to a German recording as a hotword, which actively
-makes the transcription worse. It comes from `files.language`; a term whose
+Russian name is handed to the steps of a German recording, which makes their
+result worse. It comes from `files.language`; a term whose
 recording declared none stays eligible everywhere.
 
 **The processed text first, the transcript as a fallback.** The corrections
@@ -157,7 +157,7 @@ there is one place to reason about rather than two.
 
 Reading *only* that was the first cut, and it cost too much: an installation
 without a language model never has a processed text and would learn nothing at
-all, hotwords included. So the transcript teaches exactly while the file has
+all until a model is set up. So the transcript teaches exactly while the file has
 no cleanup (`learning.note_segment_correction`) and falls silent the moment
 one exists. Nothing is counted twice: the cleanup is written *from* those
 segments, so a spelling already corrected there arrives in it correct.
@@ -183,21 +183,23 @@ again brings it back. That, not the "discard everything" button, is what
 keeps a spelling picked up from the first few recordings from being the
 installation's truth for good.
 
-**Application, in two places:**
+**Application: the LLM steps only.** `learning.prompt_block()` hands the
+accepted rules and the spellings to the cleanup and the translation, which is
+how spellings become stable across files rather than being guessed per file.
 
-1. **Whisper.** `model.transcribe()` is called today with `language` and
-   `beam_size` only (`services/whisper.py`). Passing the learned target forms as
-   `hotwords` means the name is *heard* correctly next time instead of being
-   repaired afterwards by an LLM. Verify that the pinned faster-whisper version
-   supports `hotwords`; `initial_prompt` is the fallback.
-2. **Glossary.** Merged into `overview.Overview.as_glossary()`, which is how
-   spellings become stable across files rather than being guessed per file.
+**Why not Whisper.** The spellings used to go into `model.transcribe()` as
+`hotwords` as well. Whisper's decoder has 448 tokens for prompt *and* answer,
+and faster-whisper 1.2.1 caps the hotwords (223) and the previous text (223)
+separately. With the control tokens that is up to 450: the decoder refuses with
+"The maximum decoding length must be > 0", and just below the limit it has room
+for a few tokens only, so a window can lose its text without any error. Do not
+pass them again without a shared budget.
 
-**A cap at the point of use, not in storage.** A vocabulary grown over years,
-handed to Whisper in full, makes transcription *worse* — the decoder is bent
-towards hundreds of names that do not occur in this recording. The list is
-truncated to the top N by evidence and recency when it is passed. This
-requirement exists only because the store is global.
+**A cap at the point of use, not in storage.** Rules and spellings share
+`max_glossary_chars`, rules first because a person accepted each of them. When
+an answer is cut off or the endpoint refuses the request as too long, the whole
+learned part is dropped for the rest of the run (`SizeLimit.lean`) before a
+section is split.
 
 A term applies once it has been seen `min_evidence` times, or as soon as the
 user accepts it. "rejected" is sticky: more evidence must never overrule a
@@ -209,7 +211,7 @@ is a card in the settings instead, present in both the full and the
 restricted variant, so every user reaches their own list. Reject, allow again,
 forget.
 
-**Done when:** a name corrected in file 1 is spelled correctly by Whisper in
+**Done when:** a name corrected in file 1 is spelled correctly in the cleanup of
 file 2.
 
 **Known gap, narrowed:** a re-transcribed selection
@@ -380,8 +382,7 @@ the settings form:
 | Corrected files before distilling | 3 |
 | Changed characters before distilling | 2000 |
 | Rules per scope and step | 10 |
-| Character cap of the rules block | 800 (`max_glossary_chars`) |
-| Hotwords passed to Whisper | 100 |
+| Characters rules and spellings share | 800 (`max_glossary_chars`) |
 | Similarity a corrected word must keep | 0.5 |
 | Passages one distillation looks at | 20, each 600 characters |
 

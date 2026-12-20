@@ -58,13 +58,12 @@ def test_off_means_nothing_new_and_nothing_applied(file_row):
         learning.INSTALLATION_SCOPE,
         status="accepted",
     )
-    assert learning.hotwords_for(file_row, "de")  # on, it would be used
+    assert learning.glossary_block(file_row)  # on, it would be used
 
     settings = config.get_settings()
     settings.learning.enabled = False
     config.save_settings(settings)
 
-    assert learning.hotwords_for(file_row, "de") == ""
     assert learning.glossary_block(file_row) == ""
     assert learning.rules_block(file_row, "cleanup") == ("", [])
     learning.note_text_correction(file_row, "Meier kam", "Maier kam")
@@ -84,7 +83,7 @@ def test_the_rules_can_be_switched_off_on_their_own(file_row):
     config.save_settings(settings)
 
     assert learning.rules_block(file_row, "cleanup") == ("", [])
-    assert learning.hotwords_for(file_row, "de")  # the spellings stay
+    assert learning.glossary_block(file_row)  # the spellings stay
 
 
 def test_the_api_takes_the_switches(client):

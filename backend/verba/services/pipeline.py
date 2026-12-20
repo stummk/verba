@@ -334,6 +334,8 @@ class SizeLimit:
 
     def __init__(self) -> None:
         self.max_chars = 0  # 0: nothing learned yet, send the piece as it is
+        self.lean = False  # no room for what was learned from corrections
+        self.learned_used = False  # an answer was written with it
 
     def too_big(self, text: str) -> bool:
         return bool(self.max_chars) and len(text) > self.max_chars
@@ -343,12 +345,28 @@ class SizeLimit:
         self.max_chars = min(self.max_chars, learned) if self.max_chars else learned
 
 
+def does_not_fit(error: Exception) -> bool:
+    """Whether a call failed on the size of the request or of its answer."""
+    return isinstance(error, llm.TruncatedAnswer) or llm.is_context_error(error)
+
+
+def _within_budget(full: str, lean: str, limit: SizeLimit) -> str:
+    """The prompt to send, once this model has shown what it can answer.
+
+    What was learned from corrections is the first thing to go: every
+    character of it is one the section itself does not get, and the section
+    has to come back complete either way.
+    """
+    return lean if limit.lean or limit.max_chars else full
+
+
 def chat_pieces(
     system_prompt: str,
     user_text: str,
     model_override: str = "",
     context: str = "",
     limit: SizeLimit | None = None,
+    lean_prompt: str = "",
 ) -> list[str]:
     """Answers for one piece of text — more than one when it had to be split.
 
@@ -357,8 +375,13 @@ def chat_pieces(
     again instead of storing a shortened transcript: a two-hour recording has
     to come back complete, whatever context window the model brings. Pass the
     same `limit` for all pieces of one run so the split size is learned once.
+
+    `lean_prompt` is the system prompt without its optional part. It takes over
+    for the rest of the run before the first piece is split.
     """
     limit = limit if limit is not None else SizeLimit()
+    if lean_prompt:
+        system_prompt = _within_budget(system_prompt, lean_prompt, limit)
     if not limit.too_big(user_text):
         content = user_text
         if context:
@@ -367,16 +390,22 @@ def chat_pieces(
                 f"{context})\n\n{content}"
             )
         try:
-            return [
-                llm.chat(
-                    [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": content},
-                    ],
-                    model_override=model_override,
-                ).strip()
-            ]
-        except llm.TruncatedAnswer:
+            answer = llm.chat(
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": content},
+                ],
+                model_override=model_override,
+            ).strip()
+            if lean_prompt and system_prompt != lean_prompt:
+                limit.learned_used = True
+            return [answer]
+        except llm.LLMError as exc:
+            if not does_not_fit(exc):
+                raise
+            if lean_prompt and system_prompt != lean_prompt:
+                limit.lean = True
+                return chat_pieces(lean_prompt, user_text, model_override, context, limit)
             if len(user_text) <= MIN_SPLIT_CHARS:
                 raise  # even a short piece does not fit: the model is too small
             limit.shrink_to(len(user_text) // 2)
@@ -529,18 +558,6 @@ def _keeps_the_text(source: str, answer: str) -> bool:
 OVERVIEW_PROGRESS_SHARE = 30
 
 
-def _within_budget(full: str, without_rules: str, limit: SizeLimit) -> str:
-    """The prompt to send, once this model has shown what it can answer.
-
-    A learned rule is the first thing to go. Every character of it is one the
-    section itself does not get, and a model that has already had to be asked
-    in halves needs that room more than it needs the advice — the section has
-    to come back complete either way, which is what `_keeps_the_text` and
-    `TruncatedAnswer` insist on.
-    """
-    return without_rules if limit.max_chars else full
-
-
 def cleanup_segments(
     segments: list[dict[str, Any]],
     type_prompt: str,
@@ -560,8 +577,9 @@ def cleanup_segments(
     here condenses. `glossary` is what the whole recording is called and how
     it spells its names (`overview.Overview.as_glossary`), which is all a step
     that has to reproduce its material may be shown; the caller decides
-    whether that reading is worth its calls. `rules` is what earlier
-    corrections of this kind of text asked for (`learning.rules_block`).
+    whether that reading is worth its calls. `rules` is what was
+    learned from earlier corrections (`learning.prompt_block`), and the first
+    thing left out when the model has no room for it.
     `condense` says that the type turns its material into something else — it
     switches the guard below off, for the caller that ends up here although
     the type would rather have written a document of its own.
@@ -580,29 +598,32 @@ def cleanup_segments(
         if cancel.is_set():
             raise JobCancelled()
         report_step(report, progress_range, i, len(chunks), "Bereinigung")
+        learned_used = limit.learned_used
         pieces = chat_pieces(
-            _within_budget(system_prompt, bare_prompt + glossary, limit),
+            system_prompt,
             chunk.own_text,
             model_override,
             chunk.context_text,
             limit,
+            lean_prompt=bare_prompt + glossary,
         )
         if not condense and not _keeps_the_text(chunk.own_text, "\n".join(pieces)):
             # Asked again without the orientation, which is the likeliest
             # reason a model shortened its section towards the whole — so only
             # where there was one. A type that condenses on purpose is never
             # judged this way.
-            if glossary:
+            if glossary or rules:
                 logger.warning(
                     "cleanup answer for chunk %d/%d kept too little of it — asking again "
                     "without the overview",
                     i + 1,
                     len(chunks),
                 )
+                limit.learned_used = learned_used  # that answer is thrown away
                 pieces = chat_pieces(
                     bare_prompt, chunk.own_text, model_override, chunk.context_text, limit
                 )
-            if not glossary or not _keeps_the_text(chunk.own_text, "\n".join(pieces)):
+            if not (glossary or rules) or not _keeps_the_text(chunk.own_text, "\n".join(pieces)):
                 raise RuntimeError(SUMMARIZED_MESSAGE.format(index=i + 1, total=len(chunks)))
         parts.extend(pieces)
 
@@ -645,19 +666,6 @@ def whole_text_overview(
     return whole
 
 
-def glossary_for(file_id: int, whole: overview.Overview) -> str:
-    """What a step that has to reproduce its material may be told about names.
-
-    Two sources answering two different questions: the overview says how
-    *this* recording spells its names, and the learned terms say which
-    spelling the user has settled on across recordings — which a single file
-    can never know (services/learning.py). Both are orientation only; neither
-    is allowed to shorten a section towards itself, which is what
-    `_keeps_the_text` goes on to check.
-    """
-    return whole.as_glossary() + learning.glossary_block(workspace.get_file(file_id))
-
-
 def run_cleanup(
     file_id: int,
     type_prompt: str,
@@ -688,10 +696,10 @@ def run_cleanup(
         whole = whole_text_overview(
             file_id, type_prompt, model_override, cancel, report, reading, limit, segments
         )
-    rules, used = learning.rules_block(workspace.get_file(file_id), "cleanup")
+    rules, used = learning.prompt_block(workspace.get_file(file_id), "cleanup")
     if condense and whole.digests:
         result = overview.reduce_document(
-            whole.digests, type_prompt + rules, model_override, cancel, report, working, limit
+            whole.digests, type_prompt, model_override, cancel, report, working, limit, rules
         )
     else:
         result = cleanup_segments(
@@ -702,12 +710,18 @@ def run_cleanup(
             report,
             working,
             condense=condense,
-            glossary=glossary_for(file_id, whole),
+            glossary=whole.as_glossary(),
             rules=rules,
             limit=limit,
         )
     _refuse_empty(result, "Bereinigung")
-    save_text(file_id, "cleanup", result, model=model_override, rules_used=used)
+    save_text(
+        file_id,
+        "cleanup",
+        result,
+        model=model_override,
+        rules_used=used if limit.learned_used else [],
+    )
     return result, whole
 
 
@@ -730,8 +744,8 @@ def run_translation(
     `translate_prompt` is what the transcript type says a translation of this
     material has to sound like; empty falls back to the default, which is the
     register rule that used to be written into `TRANSLATE_SYSTEM_PROMPT`
-    itself. `rules` is what earlier corrections asked for
-    (`learning.rules_block`).
+    itself. `rules` is what was learned from earlier corrections
+    (`learning.prompt_block`).
     """
     system_prompt = TRANSLATE_SYSTEM_PROMPT.format(language=language_name(target_language))
     system_prompt += "\n\n" + (translate_prompt or project_types.default_translate_prompt())
@@ -754,10 +768,11 @@ def run_translation(
         report_step(report, progress_range, i, len(chunks), "Übersetzung")
         parts.extend(
             chat_pieces(
-                _within_budget(system_prompt, bare_prompt + glossary, limit),
+                system_prompt,
                 chunk,
                 model_override,
                 limit=limit,
+                lean_prompt=bare_prompt + glossary,
             )
         )
 
@@ -769,7 +784,7 @@ def run_translation(
         result,
         language=target_language,
         model=model_override,
-        rules_used=rules_used or [],
+        rules_used=(rules_used or []) if limit.learned_used else [],
     )
     return result
 
@@ -827,7 +842,7 @@ def handle_llm_process_job(
                 whole = whole_text_overview(
                     file_id, type_prompt, model_override, cancel, report, reading
                 )
-            rules, used = learning.rules_block(file_row, "translate")
+            rules, used = learning.prompt_block(file_row, "translate")
             run_translation(
                 file_id,
                 source,
@@ -837,7 +852,7 @@ def handle_llm_process_job(
                 cancel,
                 report,
                 working,
-                glossary_for(file_id, whole),
+                whole.as_glossary(),
                 translate_prompt=type_row.get("type_translate_prompt") or "",
                 rules=rules,
                 rules_used=used,

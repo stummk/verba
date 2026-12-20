@@ -979,6 +979,13 @@ code { overflow-wrap: anywhere; }
   .modal { max-width: 35rem; border-radius: var(--shape-xl); }
 }
 .modal-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+/* the list scrolls, so the language and the start button stay in reach */
+.export-order:not([hidden]) { display: flex; flex-direction: column; min-height: 0; margin-top: .75rem; }
+.export-order ol { list-style: none; counter-reset: place; overflow-y: auto; margin: .25rem 0; padding: 0; }
+.export-order li { display: flex; align-items: center; gap: .5rem; min-height: 3rem; }
+.export-order li::before { counter-increment: place; content: counter(place) "."; min-width: 1.5rem; }
+.export-order li + li { border-top: .0625rem solid var(--md-outline-variant); }
+.export-order li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .modal-path { overflow-wrap: anywhere; margin: .4rem 0; }
 .browser-list { overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: .125rem; margin: .25rem 0; }
 .browser-entry {

@@ -417,6 +417,7 @@ def reduce_document(
     report: Callable[[int, str], None],
     progress_range: tuple[int, int] = (0, 100),
     limit: SizeLimit | None = None,
+    learned: str = "",
 ) -> str:
     """One document over the whole recording — the reduce step.
 
@@ -424,7 +425,8 @@ def reduce_document(
     produces several documents. A cut-off answer is answered with a smaller
     input instead — the material already folded is condensed one step
     further, which costs one call rather than another fold from scratch —
-    and after that with a clear failure.
+    and after that with a clear failure. `learned` is what earlier corrections
+    asked for; it is left out once the model has shown that room is short.
     """
     from . import pipeline
 
@@ -441,15 +443,20 @@ def reduce_document(
         if attempt:
             material = _condense([material], model_override, max_chars=len(material) // 2)
         report(lo + (hi - lo) * attempt // 2, "Dokument erstellen")
+        prompt = pipeline._within_budget(system_prompt + learned, system_prompt, limit)
         try:
-            return llm.chat(
+            answer = llm.chat(
                 [
-                    {"role": "system", "content": system_prompt},
+                    {"role": "system", "content": prompt},
                     {"role": "user", "content": material},
                 ],
                 model_override=model_override,
             ).strip()
-        except llm.TruncatedAnswer:
+            limit.learned_used = prompt != system_prompt
+            return answer
+        except llm.LLMError as exc:
+            if not pipeline.does_not_fit(exc):
+                raise
             logger.warning("document answer was cut off — condensing further and asking again")
             limit.shrink_to(len(material) // 2)
     raise RuntimeError(TRUNCATED_DOCUMENT_MESSAGE)

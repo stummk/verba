@@ -12,26 +12,21 @@ reason about rather than two.
 
 The transcript is the fallback, and only that: it teaches while the file has
 no cleanup at all, because an installation without a language model never
-gets one and would otherwise learn nothing — no spellings, and so no hotwords
-for the next transcription. The moment a cleanup exists it falls silent
-(`note_segment_correction`).
+gets one and would otherwise have nothing to offer on the day a model is set
+up. The moment a cleanup exists it falls silent (`note_segment_correction`).
 
 Only 1:1 word replacements are taken, and only where the corrected word still
 *looks* like the one it replaces. A mishearing does — "Jahwe" → "Yahweh",
 "Bergstrasse" → "Bergstraße" — and is worth remembering. A rewording does not
-— "sagt" → "spricht" — and as a hint to the recognition it would be nonsense.
+— "sagt" → "spricht" — and as a spelling it would be nonsense.
 Sentence rewrites are ignored here entirely; turning those into rules is what
 the LLM step of phase 3 is for.
 
-What is learned is applied in two places, and the first is the reason this
-phase is worth its trouble:
-
-- the transcription itself (`services/whisper.py`), where the learned
-  spellings go in as `hotwords` — the name is then *heard* correctly next
-  time instead of being repaired afterwards by an LLM;
-- the glossary the cleanup and the translation are given
-  (`services/pipeline.py`), which is what keeps a spelling stable across
-  files rather than only across the chunks of one.
+What is learned goes to the cleanup and the translation (`prompt_block`, read
+by `services/pipeline.py`), which is what keeps a spelling stable across files
+rather than only across the chunks of one. The recognition is not told: Whisper
+reads hints and answers out of the same 448 tokens, so a long list of names
+costs transcript (docs/LEARNING.md).
 
 Scope. Everything carries an `owner_id`, and 0 means the whole installation —
 which is what every setup without user management has, so there "global" is
@@ -198,8 +193,7 @@ def note_segment_correction(file_row: dict[str, Any] | None, before: str, after:
     exists: a segment is where somebody retypes what they think they heard,
     the cleanup is where they read carefully and fix a name. But an
     installation without a language model never has a cleanup, and without
-    this it would learn nothing at all — no spellings, and so no hotwords for
-    the next transcription, which is the most useful thing here.
+    this it would learn nothing at all until a model is set up.
 
     So the transcript teaches exactly while there is nothing better, and falls
     silent the moment a cleanup for the file exists. Nothing is counted twice
@@ -290,12 +284,11 @@ def list_terms(owner_id: int) -> list[dict[str, Any]]:
     return db.rows_to_dicts(rows)
 
 
-def active_terms(owner_id: int, language: str = "", limit: int = 0) -> list[dict[str, Any]]:
+def active_terms(owner_id: int, language: str = "") -> list[dict[str, Any]]:
     """The terms that actually apply, best attested first.
 
-    An empty `language` means the language is not known — at transcription
-    time it often is not, because Whisper is about to detect it. Everything
-    is then eligible, which the caller's cap keeps in check.
+    An empty `language` means the language is not known. Everything is then
+    eligible, which the caller's cap keeps in check.
     """
     sql = f"SELECT * FROM learned_terms WHERE owner_id = ? AND {_ACTIVE_SQL}"
     params: list[Any] = [owner_id, _settings().min_evidence]
@@ -304,9 +297,6 @@ def active_terms(owner_id: int, language: str = "", limit: int = 0) -> list[dict
         sql += " AND (language = ? OR language = '')"
         params.append(language)
     sql += " ORDER BY evidence DESC, last_seen_at DESC, source"
-    if limit:
-        sql += " LIMIT ?"
-        params.append(limit)
     with db.get_conn() as conn:
         return db.rows_to_dicts(conn.execute(sql, params).fetchall())
 
@@ -373,32 +363,20 @@ def forget_scope(owner_id: int) -> dict[str, int]:
     return {"terms": terms, "rules": rules}
 
 
-# ── handing it to the engines ─────────────────────────────────────────
+# ── handing it to the LLM steps ─────────────────────────────────────────
 
 
-def hotwords_for(file_row: dict[str, Any] | None, language: str = "") -> str:
-    """The learned spellings as faster-whisper takes them, or "".
-
-    Capped, and that cap is not a detail: an unbounded list of names bends the
-    decoder towards words that do not occur in this recording and makes the
-    transcription worse than it would have been without any of this.
-    """
-    settings = _settings()
-    if not settings.enabled or not settings.max_hotwords or file_row is None:
-        return ""
-    terms = active_terms(scope_for_file(file_row), language, limit=settings.max_hotwords)
-    return ", ".join(dict.fromkeys(term["target"] for term in terms))
-
-
-def glossary_block(file_row: dict[str, Any] | None, language: str = "") -> str:
+def glossary_block(file_row: dict[str, Any] | None, language: str = "", spent: int = 0) -> str:
     """What the LLM steps are told about spellings — "" when nothing is known.
 
     Appended to the overview's own glossary, which states the names *this*
     recording uses; this one states the ones the user has settled on across
     recordings, which is the part a single file can never know.
+    `spent` is how much of the shared budget is already taken.
     """
     settings = _settings()
-    if not settings.enabled or not settings.max_glossary_chars or file_row is None:
+    budget = settings.max_glossary_chars - spent
+    if not settings.enabled or budget <= 0 or file_row is None:
         return ""
     terms = active_terms(scope_for_file(file_row), language or (file_row.get("language") or ""))
     if not terms:
@@ -407,7 +385,7 @@ def glossary_block(file_row: dict[str, Any] | None, language: str = "") -> str:
     length = 0
     for term in terms:
         entry = f'"{term["target"]}" (not "{term["source"]}")'
-        if length + len(entry) + 2 > settings.max_glossary_chars:
+        if length + len(entry) + 2 > budget:
             break
         entries.append(entry)
         length += len(entry) + 2
@@ -820,6 +798,16 @@ def rules_block(file_row: dict[str, Any] | None, step: str) -> tuple[str, list[i
     if not lines:
         return "", []
     return RULES_HEADING + "\n".join(lines), used
+
+
+def prompt_block(file_row: dict[str, Any] | None, step: str) -> tuple[str, list[int]]:
+    """Everything learned that a step is told, and the ids of the rules in it.
+
+    Rules and spellings share `max_glossary_chars`. The rules come first,
+    because a person accepted each of them; the spellings get what is left.
+    """
+    rules, used = rules_block(file_row, step)
+    return rules + glossary_block(file_row, spent=len(rules)), used
 
 
 def note_rules_contradicted(rule_ids: list[int]) -> None:

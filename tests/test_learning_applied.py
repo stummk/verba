@@ -172,6 +172,68 @@ def test_a_model_that_had_to_be_split_loses_the_rules_first(file_row):
     assert pipeline._within_budget("mit Regeln", "ohne", limit) == "ohne"
 
 
+def test_rules_and_spellings_share_one_budget(file_row):
+    settings = config.get_settings()
+    settings.learning.min_evidence = 1
+    settings.learning.max_glossary_chars = 300
+    config.save_settings(settings)
+    for index in range(3):
+        accept("cleanup", f"Regel Nummer {index} mit etwas Text dahinter")
+    for letter in "abcdefghijklmnopqrst":
+        learning.note_text_correction(file_row, f"wortform{letter}", f"wortfarm{letter}")
+
+    block, used = learning.prompt_block(file_row, "cleanup")
+
+    assert len(used) == 3  # accepted by a person, so they come first
+    assert "wortfarm" in block
+    assert len(block) < 300 + 80  # the sentence in front of the spellings
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [llm.TruncatedAnswer("Absch"), llm.LLMError("HTTP 400: exceeds the available context size")],
+)
+@pytest.mark.parametrize("condense", [False, True])
+def test_a_full_context_costs_the_learned_part_and_no_text(
+    file_row, monkeypatch, refusal, condense
+):
+    accept("cleanup", "Behalte die Füllwörter")
+    for _ in range(2):
+        learning.note_text_correction(file_row, "Jahwe sprach", "Yahweh sprach")
+    prompts: list[str] = []
+
+    def chat(messages, model_override="", **_kwargs):
+        prompts.append(messages[0]["content"])
+        if "Behalte die Füllwörter" in prompts[-1]:
+            raise refusal
+        return messages[-1]["content"]
+
+    monkeypatch.setattr(llm, "chat", chat)
+
+    result, _whole = pipeline.run_cleanup(
+        file_row["id"], "", "", NO_CANCEL, no_report, condense=condense
+    )
+
+    assert sum("Yahweh" in prompt for prompt in prompts) == 1  # tried once, then left out
+    # and a rule the text was written without is not blamed for it later
+    assert pipeline.get_text(file_row["id"], "cleanup")["rules_used"] == ""
+    if not condense:
+        assert wording(0) in result and wording(1) in result
+
+
+def test_any_other_failure_is_not_mistaken_for_a_full_context(monkeypatch):
+    calls: list[str] = []
+
+    def chat(messages, model_override="", **_kwargs):
+        calls.append(messages[0]["content"])
+        raise llm.LLMError("HTTP 401: invalid api key")
+
+    monkeypatch.setattr(llm, "chat", chat)
+    with pytest.raises(llm.LLMError, match="401"):
+        pipeline.chat_pieces("voll", "wort " * 400, lean_prompt="knapp")
+    assert calls == ["voll"]
+
+
 # ── what a run was given ─────────────────────────────────────────────
 
 
@@ -182,6 +244,47 @@ def test_the_run_writes_down_which_rules_it_had(file_row, monkeypatch):
     pipeline.run_cleanup(file_row["id"], "", "", NO_CANCEL, no_report)
 
     assert pipeline.get_text(file_row["id"], "cleanup")["rules_used"] == str(rule_id)
+
+
+def test_a_translation_that_had_no_room_for_the_rules_records_none(file_row, monkeypatch):
+    rule_id = accept("translate", "Übersetze Zitate in der Bibelsprache")
+    rules, used = learning.prompt_block(file_row, "translate")
+    assert used == [rule_id]
+
+    def chat(messages, model_override="", **_kwargs):
+        if "Bibelsprache" in messages[0]["content"]:
+            raise llm.TruncatedAnswer("A sent")
+        return "A sentence."
+
+    monkeypatch.setattr(llm, "chat", chat)
+    pipeline.run_translation(
+        file_row["id"],
+        "Ein Satz.",
+        "en",
+        "",
+        "",
+        NO_CANCEL,
+        no_report,
+        rules=rules,
+        rules_used=used,
+    )
+
+    assert pipeline.get_text(file_row["id"], "translation", "en")["rules_used"] == ""
+
+
+def test_an_answer_that_was_thrown_away_does_not_count_as_written_under_the_rules(
+    file_row, monkeypatch
+):
+    accept("cleanup", "Behalte die Füllwörter")
+
+    def chat(messages, model_override="", **_kwargs):
+        # summarizes while it is given the rules, behaves without them
+        return "Kurz." if "Füllwörter" in messages[0]["content"] else messages[-1]["content"]
+
+    monkeypatch.setattr(llm, "chat", chat)
+    pipeline.run_cleanup(file_row["id"], "", "", NO_CANCEL, no_report)
+
+    assert pipeline.get_text(file_row["id"], "cleanup")["rules_used"] == ""
 
 
 def test_a_run_without_rules_records_none(file_row, monkeypatch):

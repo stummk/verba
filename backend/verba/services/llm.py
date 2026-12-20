@@ -407,6 +407,15 @@ def chat(
     raise LLMError(f"LLM-Aufruf fehlgeschlagen ({model}): {detail}") from last_error
 
 
+def is_context_error(error: Exception) -> bool:
+    """Whether an endpoint refused a request for being too long."""
+    text = str(error).lower()
+    return any(
+        marker in text
+        for marker in ("context", "too long", "too many tokens", "maximum length", "n_ctx")
+    )
+
+
 def _timeout_message(model: str, settings: config.Settings) -> str:
     """Why a call was given up on — shown verbatim in the web UI (German)."""
     minutes = int(REQUEST_TIMEOUT // 60)

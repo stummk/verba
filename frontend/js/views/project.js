@@ -361,7 +361,11 @@ export async function render(view, _status, params) {
   }
 
   el("process-all").onclick = () => openAiDialog({ projectId });
-  el("export-all").onclick = () => openExportDialog({ projectId });
+  el("export-all").onclick = () => openExportDialog({
+    projectId,
+    files: [...files.values()].filter((fileRow) => fileRow.status === "done"),
+    whole: true,
+  });
   refreshExports();
 
   // ── the selection in the file table ─────────────────────────────────
@@ -382,7 +386,10 @@ export async function render(view, _status, params) {
 
   el("bulk-export").onclick = () => {
     // only a transcribed file has anything to put into a PDF
-    const ready = selectedRows().filter((fileRow) => fileRow.status === "done");
+    // — offered in the order of the list, not in the order of the ticks
+    const ready = [...files.values()].filter(
+      (fileRow) => selectedFiles.has(fileRow.id) && fileRow.status === "done"
+    );
     if (!ready.length) {
       toast(t("project.noFilesToExport"));
       return;
@@ -390,7 +397,7 @@ export async function render(view, _status, params) {
     if (ready.length < selectedFiles.size) {
       toast(t("project.exportSkipped", { count: selectedFiles.size - ready.length }));
     }
-    openExportDialog({ projectId, fileIds: ready.map((fileRow) => fileRow.id) });
+    openExportDialog({ projectId, files: ready });
   };
 
   el("bulk-delete").onclick = async () => {

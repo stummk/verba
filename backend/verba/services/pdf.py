@@ -760,12 +760,13 @@ def handle_export_job(
     of its languages.
 
     Payload: {"scope": "file"|"project", "file_id"?, "project_id"?,
-              "file_ids"?, "language": "", "combine": false}
+              "file_ids"?, "whole"?, "language": "", "combine": false}
 
     `combine` puts the original and every stored translation into one PDF,
     each version separated by a divider line; otherwise one version is
-    exported on its own. `file_ids` narrows a project export to a selection —
-    the result is still one PDF, just not of every file.
+    exported on its own. `file_ids` narrows a project export to a selection and
+    states the order of its sections — the result is still one PDF. With
+    `whole` they only state the order and every file is exported.
     """
     payload = job["payload"]
     scope = payload.get("scope", "file")
@@ -781,12 +782,14 @@ def handle_export_job(
         project = workspace.get_project(int(payload["project_id"]))
         if project is None:
             raise RuntimeError("Transcript no longer exists")
-        files = [f for f in workspace.list_files(project["id"]) if f["status"] == "done"]
-        # a selection keeps the order of the file list — that is the order the
-        # sections had on screen when it was made
-        chosen = {int(fid) for fid in payload.get("file_ids") or []}
-        if chosen:
-            files = [f for f in files if f["id"] in chosen]
+        done = [f for f in workspace.list_files(project["id"]) if f["status"] == "done"]
+        # the sections follow the order the ids were given in
+        chosen = dict.fromkeys(int(fid) for fid in payload.get("file_ids") or [])
+        by_id = {f["id"]: f for f in done}
+        files = [by_id[fid] for fid in chosen if fid in by_id]
+        whole = bool(payload.get("whole")) or not chosen
+        if whole:  # the ids only state the order; whatever they miss follows
+            files += [f for f in done if f["id"] not in chosen]
         if not files:
             raise RuntimeError("No transcribed files available")
         docs = []
@@ -804,7 +807,7 @@ def handle_export_job(
         # a selection is not the whole transcript and must not overwrite its
         # PDF: it is named after its first file, plus how many follow
         stem = project["slug"]
-        if chosen:
+        if not whole:
             first = Path(files[0]["rel_path"]).stem
             stem = f"{first}+{len(files) - 1}" if len(files) > 1 else first
         target = exports_dir(project) / export_name(stem, language, combine)
@@ -850,6 +853,7 @@ def enqueue_project_export(
     session_id: str,
     combine: bool = False,
     file_ids: list[int] | None = None,
+    whole: bool = False,
 ) -> dict[str, Any]:
     """One PDF for the whole transcript, or for the selected files of it."""
     return job_queue.enqueue(
@@ -858,6 +862,7 @@ def enqueue_project_export(
             "scope": "project",
             "project_id": project_id,
             "file_ids": list(file_ids or []),
+            "whole": whole,
             "language": language,
             "combine": combine,
         },

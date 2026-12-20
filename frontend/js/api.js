@@ -200,7 +200,7 @@ export const api = {
   // PDF export
   exportFile: (fileId, options = {}) =>
     request("POST", `/api/files/${fileId}/export`, { language: "", combine: false, ...options }),
-  // file_ids narrows it to a selection — still one PDF, only of those files
+  // file_ids narrows it to a selection and states the order — still one PDF
   exportProject: (projectId, options = {}) =>
     request("POST", `/api/projects/${projectId}/export`, {
       language: "", combine: false, file_ids: [], ...options,

@@ -523,14 +523,11 @@ class LearningSettings(BaseModel):
     min_evidence: int = Field(default=2, ge=1, le=20)
     # How much a corrected word still has to look like the word it replaces.
     # A mishearing does ("Jahwe" → "Yahweh"); a rewording does not ("sagt" →
-    # "spricht"), and as a hint to the recognition it would be nonsense.
+    # "spricht"), and as a spelling it would be nonsense.
     min_similarity: float = Field(default=0.5, ge=0.0, le=1.0)
-    # An unbounded list of names makes the transcription *worse* — the decoder
-    # is bent towards words that do not occur in this recording. Only the
-    # best-attested and most recent ones are passed.
-    max_hotwords: int = Field(default=100, ge=0, le=1000)
-    # What the LLM steps are told about spellings, in characters. It competes
-    # with the section itself for the context of a small local model.
+    # What the LLM steps are told about rules and spellings together, in
+    # characters. It competes with the section itself for the context of a
+    # small local model.
     max_glossary_chars: int = Field(default=800, ge=0, le=8000)
 
     # ── the rules distilled from corrected texts (phase 3) ────────────

@@ -292,17 +292,9 @@ def test_another_language_does_not_borrow_the_spellings(file_row):
 # ── handing it to the engines ────────────────────────────────────────
 
 
-def test_the_hotwords_are_capped(file_row):
-    settings = config.get_settings()
-    settings.learning.max_hotwords = 2
-    settings.learning.min_evidence = 1
-    config.save_settings(settings)
-    for letter in "abcde":
-        learning.note_text_correction(file_row, f"wortform{letter}", f"wortfarm{letter}")
-    assert len(learning.hotwords_for(file_row, "de").split(", ")) == 2
-
-
-def test_the_transcription_is_told_the_learned_spellings(file_row, monkeypatch, tmp_path):
+def test_the_transcription_is_not_told_the_learned_spellings(file_row, monkeypatch, tmp_path):
+    """Whisper reads hints out of the same 448 tokens it answers in: a long
+    list ended in "The maximum decoding length must be > 0"."""
     settings = config.get_settings()
     settings.learning.min_evidence = 1
     config.save_settings(settings)
@@ -318,7 +310,8 @@ def test_the_transcription_is_told_the_learned_spellings(file_row, monkeypatch, 
 
     monkeypatch.setattr(whisper, "get_model", lambda **_kwargs: FakeModel())
     whisper._run_transcription(tmp_path / "a.mp3", file_row, file_row["id"], NO_CANCEL, no_report)
-    assert seen["hotwords"] == "Yahweh"
+    assert learning.glossary_block(file_row)  # learned, and still kept out
+    assert not {"hotwords", "initial_prompt", "prefix"} & seen.keys()
 
 
 def test_the_glossary_names_both_spellings(file_row):
@@ -347,7 +340,6 @@ def test_nothing_is_handed_over_while_the_feature_is_off(file_row):
     learning.note_text_correction(file_row, "Jahwe sprach", "Yahweh sprach")
     settings.learning.enabled = False
     config.save_settings(settings)
-    assert learning.hotwords_for(file_row, "de") == ""
     assert learning.glossary_block(file_row) == ""
 
 

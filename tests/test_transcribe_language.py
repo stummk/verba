@@ -465,21 +465,3 @@ def test_chunks_cut_at_the_limit_where_there_is_no_pause():
 def test_an_unknown_duration_is_one_piece_to_the_end():
     [(start, end)] = whisper.plan_chunks(None, [])
     assert start == 0.0 and end > 86400
-
-
-def test_a_long_list_of_spellings_is_shortened_to_whole_terms(endpoint):
-    terms = [f"Begriff{index:03d}" for index in range(100)]
-    endpoint["answers"].append({"segments": [{"start": 0.0, "end": 1.0, "text": "ok"}]})
-
-    recognise(hotwords=", ".join(terms))
-
-    prompt = form_value(endpoint["requests"][0]["body"], "prompt")
-    assert len(prompt) <= whisper.ENDPOINT_PROMPT_CHARS
-    sent = prompt.split(", ")
-    assert sent == terms[: len(sent)]  # the best attested first, none cut in half
-
-
-def test_a_short_list_of_spellings_is_sent_unchanged():
-    assert whisper.fit_prompt("Wesner, Kontra") == "Wesner, Kontra"
-    assert whisper.fit_prompt("") == ""
-    assert whisper.fit_prompt("x" * 400) == ""  # a single term too long for the limit

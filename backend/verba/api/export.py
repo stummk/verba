@@ -24,12 +24,15 @@ class ExportOptions(BaseModel):
 
     combine ignores `language` and puts the original plus every stored
     translation into one PDF, separated by a divider line. file_ids narrows a
-    project export to a selection — still one PDF, only of those files.
+    project export to a selection and states the order of its sections — still
+    one PDF, only of those files. With whole they state nothing but the order:
+    every file is exported.
     """
 
     language: str = Field(default="", max_length=10)
     combine: bool = False
     file_ids: list[int] = Field(default_factory=list)
+    whole: bool = False
 
 
 @router.post("/files/{file_id}/export")
@@ -71,6 +74,7 @@ def export_project(
         x_session_id,
         combine=options.combine,
         file_ids=options.file_ids,
+        whole=options.whole,
     )
 
 

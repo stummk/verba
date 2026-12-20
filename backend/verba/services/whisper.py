@@ -64,9 +64,6 @@ ENDPOINT_CHUNK_S = 600.0
 ENDPOINT_CUT_WINDOW_S = 60.0
 ENDPOINT_TIMEOUT = httpx.Timeout(900.0, connect=15.0)
 ENDPOINT_DEFAULT_MODEL = "whisper-1"
-#: Longest `prompt` sent to an endpoint. Whisper reads at most 224 tokens of it
-#: and Groq refuses more; Cyrillic needs about 1.5 characters per token.
-ENDPOINT_PROMPT_CHARS = 300
 #: The end given to ffmpeg when the duration could not be read: "to the end".
 _UNKNOWN_END_S = 7 * 86400.0
 #: Optional request fields an endpoint refused, per base URL — dropped from then on.
@@ -367,7 +364,6 @@ def _recognise(
     *,
     language: str = "",
     model_override: str = "",
-    hotwords: str = "",
     words: bool = False,
     cancel: threading.Event,
 ) -> tuple[Iterator[dict[str, Any]], _Info]:
@@ -380,7 +376,7 @@ def _recognise(
     if uses_endpoint():
         info = _Info()
         return _endpoint_segments(
-            audio_path, info, language=language, prompt=hotwords, words=words, cancel=cancel
+            audio_path, info, language=language, words=words, cancel=cancel
         ), info
     model = get_model(model_override=model_override)
     segments_iter, raw = model.transcribe(
@@ -388,9 +384,6 @@ def _recognise(
         language=language or None,
         beam_size=5,
         word_timestamps=words,
-        # passed only when there is something to say, so a transcription that has
-        # nothing learned behind it asks exactly what it always asked
-        **({"hotwords": hotwords} if hotwords else {}),
     )
     info = _Info(raw.language or "", raw.duration or probe_duration(audio_path))
     return (_from_faster_whisper(segment, words) for segment in segments_iter), info
@@ -439,7 +432,6 @@ def _endpoint_segments(
     info: _Info,
     *,
     language: str,
-    prompt: str,
     words: bool,
     cancel: threading.Event,
 ) -> Iterator[dict[str, Any]]:
@@ -462,8 +454,6 @@ def _endpoint_segments(
     optional: dict[str, Any] = {"response_format": "verbose_json"}
     if language:
         optional["language"] = language
-    if prompt := fit_prompt(prompt):
-        optional["prompt"] = prompt
     if words:
         # OpenAI, Groq and LocalAI ask with the first, whisper.cpp with the second
         optional["timestamp_granularities[]"] = ["segment", "word"]
@@ -482,22 +472,6 @@ def _endpoint_segments(
             if not info.language:
                 info.language = languages.language_code(str(answer.get("language") or ""))
             yield from _endpoint_pieces(answer, start, min(end, duration or end), words)
-
-
-def fit_prompt(terms: str, limit: int = ENDPOINT_PROMPT_CHARS) -> str:
-    """The learned spellings (`"a, b, c"`) shortened to `limit` characters.
-
-    Whole terms only, from the front: they come ordered by how well they are
-    attested, so what is dropped is what matters least.
-    """
-    kept: list[str] = []
-    length = 0
-    for term in terms.split(", ") if terms else []:
-        length += len(term) + (2 if kept else 0)
-        if length > limit:
-            break
-        kept.append(term)
-    return ", ".join(kept)
 
 
 def _endpoint_request(
@@ -865,12 +839,10 @@ def handle_transcribe_range_job(
                 done: float = done_time,
                 label: str = counter,
             ) -> list[str]:
-                language = language_for(file_row, payload)
                 segments_iter, _info = _recognise(
                     clip,
-                    language=language,
+                    language=language_for(file_row, payload),
                     model_override=payload.get("model", ""),
-                    hotwords=learned_hotwords(file_row, language),
                     cancel=cancel,
                 )
                 collected: list[str] = []
@@ -924,23 +896,6 @@ def handle_transcribe_range_job(
         )
 
 
-def learned_hotwords(file_row: dict[str, Any], language: str) -> str:
-    """The spellings this installation has been corrected into before.
-
-    Handed to the decoder rather than repaired afterwards: a name the user
-    fixed once is then *heard* right the next time (services/learning.py).
-    Never lets its own failure stop a transcription — without it the
-    recognition is merely as good as it was before.
-    """
-    from . import learning
-
-    try:
-        return learning.hotwords_for(file_row, language)
-    except Exception:  # noqa: BLE001 — a hint, never a precondition
-        logger.warning("could not read the learned spellings", exc_info=True)
-        return ""
-
-
 def _run_transcription(
     audio_path: Path,
     file_row: dict[str, Any],
@@ -951,12 +906,10 @@ def _run_transcription(
     words: bool = False,
 ) -> tuple[list[dict[str, Any]], Any, float | None]:
     overrides = overrides or {}
-    language = language_for(file_row, overrides)
     segments_iter, info = _recognise(
         audio_path,
-        language=language,
+        language=language_for(file_row, overrides),
         model_override=overrides.get("model", ""),
-        hotwords=learned_hotwords(file_row, language),
         words=words,
         cancel=cancel,
     )

@@ -182,14 +182,6 @@ def select_context(
     return [chosen[index] for index in sorted(chosen)], truncated
 
 
-def _is_context_error(error: Exception) -> bool:
-    text = str(error).lower()
-    return any(
-        marker in text
-        for marker in ("context", "too long", "too many tokens", "maximum length", "n_ctx")
-    )
-
-
 def ask(question: str, lang: str = DEFAULT_LANG) -> dict:
     """Answer one question about the guide; raises LLMError on a dead endpoint."""
     markdown = guide_path(lang).read_text(encoding="utf-8")
@@ -211,7 +203,7 @@ def ask(question: str, lang: str = DEFAULT_LANG) -> dict:
             )
         except llm.LLMError as exc:
             last_error = exc
-            if not _is_context_error(exc):
+            if not llm.is_context_error(exc):
                 raise
             budget //= 2
             logger.warning("docs question hit the context limit, retrying with %d chars", budget)

@@ -426,6 +426,38 @@ def test_a_selection_becomes_one_pdf_of_exactly_those_files(client, tmp_path, mo
     assert [e["name"] for e in exports] == ["eins+1.pdf"]
 
 
+def test_the_sections_follow_the_order_they_were_asked_in(client, tmp_path, monkeypatch):
+    settings = config.get_settings()
+    settings.general.workspaces_dir = str(tmp_path / "workspaces")
+    config.save_settings(settings)
+
+    first, project = make_done_file(tmp_path, name="a.mp3")
+    _add_done_file(tmp_path, project, "b.mp3")
+    third = _add_done_file(tmp_path, project, "c.mp3")
+    rendered: list[list[str]] = []
+    original = pdf.render_pdf
+
+    def spy(docs, target, **kwargs):
+        rendered.append([doc["title"] for doc in docs])
+        return original(docs, target, **kwargs)
+
+    monkeypatch.setattr(pdf, "render_pdf", spy)
+
+    def export(*files, whole=False) -> str:
+        job = client.post(
+            f"/api/projects/{project['id']}/export",
+            json={"file_ids": [f["id"] for f in files], "whole": whole},
+        ).json()
+        finished = wait_for_job(client, job["id"])
+        assert finished["status"] == "done", finished
+        return finished["result"]
+
+    # the whole transcript keeps its name and loses no file the order misses
+    assert export(third, first, whole=True) == f"{project['slug']}.pdf"
+    assert export(third, first, third) == "c+1.pdf"  # named after the one on top
+    assert rendered == [["c", "a", "b"], ["c", "a"]]
+
+
 def test_a_selection_of_one_file_that_has_no_transcript_is_refused(client, tmp_path):
     settings = config.get_settings()
     settings.general.workspaces_dir = str(tmp_path / "workspaces")
